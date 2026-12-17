@@ -1,6 +1,6 @@
 // Weasley-style family clock card for Home Assistant.
 // One hand per person; faces follow the clock in Goblet of Fire (Mortal Peril at twelve).
-const WC_VERSION = "1.2.0";
+const WC_VERSION = "1.4.1";
 const WC_FONTS = "https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Cinzel+Decorative:wght@700&family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&display=swap";
 
 // Clockwise from twelve.
@@ -99,12 +99,23 @@ class WeasleyClockCard extends HTMLElement {
     const blip = !s || s === "unknown" || s === "unavailable";
     if (blip && this._last[p.entity]) return this._last[p.entity];
 
+    // If the optional weasley_clock integration is running, use its answer so the
+    // dial, voice and automations always agree (it also has the extra "stopped" rule).
+    const srv = this._clockSensor(p);
+    if (srv) {
+      const a = srv.attributes;
+      const out = { face: a.face, sub: a.detail || "", text: this._labels[a.face],
+        age: a.heard_from_minutes == null ? Infinity : a.heard_from_minutes * 60000 };
+      this._last[p.entity] = out;
+      return out;
+    }
+
     // Freshness = newest real report from any of the person's trackers.
     const trackers = (st && st.attributes.device_trackers) || [];
     let newest = 0;
     for (const t of trackers) {
       const ts = h.states[t];
-      if (ts && !["unknown", "unavailable"].includes(ts.state)) newest = Math.max(newest, Date.parse(ts.last_updated));
+      if (ts && !["unknown", "unavailable"].includes(ts.state)) newest = Math.max(newest, this._heard(ts));
     }
     const age = newest ? now - newest : Infinity;
     const homeZones = p.home_zones || ["home"];
@@ -134,7 +145,7 @@ class WeasleyClockCard extends HTMLElement {
         const place = !work && this._listAt(st, this._somewhere);
         const shop = !work && !place && this._listAt(st, this._shops);
         out = work ? { face: "work", sub: work } : place ? { face: "somewhere", sub: place }
-          : shop ? { face: "shopping", sub: shop } : { face: "out", sub: dist || "" };
+          : shop ? { face: "shopping", sub: shop } : { face: "out", sub: this._stopName(p) || dist || "" };
       }
       else out = { face: "somewhere", sub: s };
     }
@@ -179,6 +190,38 @@ class WeasleyClockCard extends HTMLElement {
       if (d < best) { hit = s; best = d; }
     }
     return hit ? hit.n : null;
+  }
+
+  // When the phone was actually last heard from. iCloud3 rewrites its tracker on every
+  // poll, even with an old fix, so use its `located` time when there is one.
+  _heard(st) {
+    const raw = String((st.attributes || {}).located || "").replace(" ", "T");
+    let t = Date.parse(raw);
+    if (Number.isNaN(t)) return Date.parse(st.last_updated);
+    // A time without an offset is in Home Assistant's time zone, not necessarily this screen's.
+    const zone = (this._hass.config || {}).time_zone;
+    if (zone && !/(Z|[+-]\d\d:?\d\d)$/.test(raw)) {
+      const utc = Date.parse(`${raw}Z`);
+      const fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23",
+        year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" });
+      const v = Object.fromEntries(fmt.formatToParts(utc).map((x) => [x.type, +x.value]));
+      t = utc - (Date.UTC(v.year, v.month - 1, v.day, v.hour, v.minute, v.second) - utc);
+    }
+    return t;
+  }
+
+  _clockSensor(p) {
+    const id = p.clock_sensor || `sensor.clock_${p.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+    const st = this._hass.states[id];
+    const a = st && st.attributes;
+    return a && a.person === p.entity && WC_FACES.some((f) => f.key === a.face) ? st : null;
+  }
+
+  // Name of an unnamed stop, if the optional weasley_clock integration has looked it up.
+  _stopName(p) {
+    const id = p.clock_sensor || `sensor.clock_${p.name.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`;
+    const a = (this._hass.states[id] || {}).attributes || {};
+    return a.face === "out" && a.place ? a.place : null;
   }
 
   _milesFromHome(st, homeZone) {

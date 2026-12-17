@@ -13,7 +13,7 @@ Nine faces, with Mortal Peril at twelve like the book:
 | Face | When |
 |---|---|
 | **Mortal Peril** | Away from home, phone battery under 10% and not charging |
-| **Lost** | No location report for 4 hours while away, or 12 hours while at home |
+| **Lost** | No location report for 4 hours while away, or 12 hours while at home (judged by the tracker's `located` time if it has one, as iCloud3's do) |
 | **Home** | In that person's home zone |
 | **Work** / **School** | In one of that person's work or school zones, or stopped at a place on their own work list (see [Place lists](#place-lists)) |
 | **Somewhere** | In any other named zone (a friend's house, grandma's, the gym), or stopped at a place on the shared Somewhere list |
